@@ -287,7 +287,7 @@ private const val COMPONENT_FACTORY = "Landroidx/core/app/CoreComponentFactory;"
 @Suppress("unused")
 val gmailMicrogSupportPatch: BytecodePatch = bytecodePatch(
     name = "Add microG-RE support",
-    description = "Gmail Frankenstein EXP-02D: diagnostic only; deliberately stops without generating an APK. Not for root installs.",
+    description = "Gmail Frankenstein EXP-02B: GNP target routing for Gmail 2026.11.02. Not for root installs.",
     default = false,
 ) {
     compatibleWith(COMPATIBILITY_GMAIL)
@@ -418,51 +418,61 @@ val gmailMicrogSupportPatch: BytecodePatch = bytecodePatch(
         val missing = PUSH_ACTIONS_USED - pushActions
         if (missing.isNotEmpty()) throw PatchException("Gmail's FCM client no longer uses $missing; new-mail push not routed to microG-RE")
 
-        // Diagnostic only: report method structure and intentionally stop.
-        reportGnpStructureExp02D()
+        // Apply only the target fields identified in this exact Gmail APK.
+        alignGnpTargetsExp02B()
     }
 }
 
-/** EXP-02D: static diagnostic only. Never installs an APK or prints runtime account data. */
-private fun BytecodePatchContext.reportGnpStructureExp02D() {
-    val anchors = listOf(
-        "Failed to get android ID.",
-        "Exception reading GServices key.",
-        "RTID not found for the provided account. Make sure the account is registered.",
-        "One of Account Name, Zwieback or API Key must be set.",
-        "One of Account representation or API Key must be set."
+
+/**
+ * EXP-02B: version-specific GNP target routing, based on static analysis of
+ * Gmail 2026.11.02.1012472355.Release, classes2.dex.
+ * Retains EXP-01 and does not alter authentication headers, certificates,
+ * account identifiers, RTID validation, or permission checks.
+ */
+private fun BytecodePatchContext.alignGnpTargetsExp02B() {
+    data class Target(val type: String, val name: String, val params: List<String>,
+                      val result: String, val setter: String)
+    val targets = listOf(
+        Target("Lastx;", "af", listOf("Z", "Z", "Ljava/lang/String;"), "Lawhz;", "aa"),
+        Target("Layph;", "f", listOf("Lawjc;", "Z"), "Lcnbb;", "aa"),
+        Target("Layph;", "j", listOf("Lawjc;", "Lcunc;"), "Ljava/lang/Object;", "al"),
+        Target("Lawlv;", "a", listOf("Lawlu;"), "V", "al")
     )
-    val counts = IntArray(anchors.size)
-    val report = mutableListOf<String>()
-    classDefForEach { clazz ->
-        val methods = clazz.methods.toList()
-        val hits = methods.mapNotNull { method ->
-            val code = method.implementation?.instructions?.toList() ?: return@mapNotNull null
-            val matches = code.mapIndexedNotNull { i, insn ->
-                val a = anchors.indexOf(insn.stringOrNull())
-                if (a < 0) null else {
-                    counts[a]++
-                    "A" + a + "@" + i
-                }
-            }
-            if (matches.isEmpty()) null else method.name + ": " + matches.joinToString(",")
+    for (target in targets) {
+        val method = mutableClassDefBy(target.type).methods.singleOrNull {
+            it.name == target.name && it.returnType == target.result &&
+                it.parameterTypes.map(CharSequence::toString) == target.params
+        } ?: throw PatchException("EXP-02B: method not found: ${target.type}->${target.name}")
+        val code = method.implementation?.instructions?.toList()
+            ?: throw PatchException("EXP-02B: missing method body")
+        val matches = code.indices.mapNotNull { i ->
+            val call = code[i]
+            val ref = (call as? ReferenceInstruction)?.reference as? MethodReference
+            if (call.opcode != Opcode.INVOKE_VIRTUAL ||
+                ref?.definingClass != "Landroid/content/Context;" ||
+                ref.name != "getPackageName" || ref.parameterTypes.isNotEmpty() ||
+                ref.returnType != "Ljava/lang/String;") return@mapNotNull null
+            val move = code.getOrNull(i + 1)
+            val nullCheck = code.getOrNull(i + 2)
+            val setter = code.getOrNull(i + 3)
+            val checkRef = (nullCheck as? ReferenceInstruction)?.reference as? MethodReference
+            val setterRef = (setter as? ReferenceInstruction)?.reference as? MethodReference
+            if (move?.opcode != Opcode.MOVE_RESULT_OBJECT || move !is OneRegisterInstruction ||
+                nullCheck?.opcode != Opcode.INVOKE_VIRTUAL ||
+                checkRef?.definingClass != "Ljava/lang/Object;" || checkRef.name != "getClass" ||
+                setter?.opcode != Opcode.INVOKE_STATIC ||
+                setterRef?.definingClass != "Lcdtt;" || setterRef.name != target.setter ||
+                setterRef.returnType != "V" ||
+                setterRef.parameterTypes.map(CharSequence::toString) !=
+                    listOf("Ljava/lang/String;", "Lcnuh;") ||
+                setter !is Instruction35c || setter.registerC != move.registerA
+            ) return@mapNotNull null
+            Pair(i + 1, move.registerA)
         }
-        if (hits.isNotEmpty() && report.size < 18) {
-            val reads = mutableListOf<String>()
-            for (method in methods) {
-                val code = method.implementation?.instructions?.toList() ?: continue
-                code.forEachIndexed { i, insn ->
-                    val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
-                    if (ref?.name == "getPackageName" && ref.parameterTypes.isEmpty() &&
-                        ref.returnType == "Ljava/lang/String;" && reads.size < 12) {
-                        reads += method.name + "@" + i + ":" + ref.definingClass + ":" + insn.opcode
-                    }
-                }
-            }
-            report += clazz.type + " anchors=" + hits.joinToString(";") +
-                " packageReads=" + reads.joinToString(";").ifEmpty { "none" }
-        }
+        val (index, register) = matches.singleOrNull()
+            ?: throw PatchException("EXP-02B: expected one verified target in ${target.type}->${target.name}; found ${matches.size}")
+        method.replaceInstruction(index, "const-string/jumbo v$register, \"$STOCK_PACKAGE\"")
     }
-    throw PatchException("EXP-02D DIAGNOSTIC (intentional stop)\nAnchor counts A0..A4: " +
-        counts.joinToString(",") + "\n" + report.joinToString("\n"))
+    println("EXP-02B: four GNP target fields aligned")
 }
