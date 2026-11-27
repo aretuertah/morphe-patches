@@ -30,7 +30,8 @@ import java.io.File
 
 private const val STOCK_PACKAGE = "com.google.android.gm"
 /** microG Gmail's own package, so it installs beside stock Gmail (usually built into the phone). */
-private const val MICROG_GMAIL = "org.ungoogled.android.gm.microg"
+// EXP-01: isolate package-name compatibility with microG-RE; keep the existing install untouched.
+private const val MICROG_GMAIL = "app.morphe.experimental.gmail"
 /** Gmail's signing certificate (SHA-1, the legacy signer, the same as Maps'), which microG reports to Google for this app. */
 private const val STOCK_CERT_SHA1 = "38918a453d07199354f8b19af05ec6562ced5788"
 private const val APP_NAME = "microG Gmail"
