@@ -1,8 +1,8 @@
-name: Gmail Frankenstein EXP-01
+name: Gmail Frankenstein EXP-02
 on:
   push:
     branches:
-      - experimental/gmail-push
+      - experimental/gmail-push-exp02
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +23,10 @@ jobs:
       - name: Upload experimental MPP
         uses: actions/upload-artifact@v4
         with:
-          name: gmail-frankenstein-exp01
-          path: patches/build/libs/patches-*.mpp
+          name: gmail-frankenstein-exp02
+          path: |
+            patches/build/libs/patches-*.mpp
+            !patches/build/libs/*-sources.mpp
+            !patches/build/libs/*-javadoc.mpp
           if-no-files-found: error
           retention-days: 7
