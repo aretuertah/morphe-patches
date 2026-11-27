@@ -5,6 +5,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLa
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.AvailabilityResolver
 import app.morphe.patcher.patch.BytecodePatch
+import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.InstallerType
 import app.morphe.patcher.patch.PatchAvailability
 import app.morphe.patcher.patch.PatchException
@@ -286,7 +287,7 @@ private const val COMPONENT_FACTORY = "Landroidx/core/app/CoreComponentFactory;"
 @Suppress("unused")
 val gmailMicrogSupportPatch: BytecodePatch = bytecodePatch(
     name = "Add microG-RE support",
-    description = "Builds microG Gmail, a separate app next to the built-in Gmail that signs in through microG-RE. Not for root installs.",
+    description = "Gmail Frankenstein EXP-02: experimental GNP target routing on top of EXP-01. Not for root installs.",
     default = false,
 ) {
     compatibleWith(COMPATIBILITY_GMAIL)
@@ -416,5 +417,43 @@ val gmailMicrogSupportPatch: BytecodePatch = bytecodePatch(
         }
         val missing = PUSH_ACTIONS_USED - pushActions
         if (missing.isNotEmpty()) throw PatchException("Gmail's FCM client no longer uses $missing; new-mail push not routed to microG-RE")
+
+        // Run after global clone-name rewriting so this logical GNP target stays stable.
+        alignGnpTargetExp02()
     }
+}
+
+/**
+ * EXP-02: isolate the GNP registration target from the local Android package namespace.
+ * Inspired by the upstream GNP routing compatibility work (MorpheApp/morphe-patches #5145).
+ * This experiment changes only the target value; no authentication headers, certificates,
+ * tokens, permission checks, or account registration state are changed.
+ *
+ * Refuse ambiguous matches rather than patching arbitrary package-name reads.
+ */
+private fun BytecodePatchContext.alignGnpTargetExp02() {
+    val firstAnchor = "Failed to get android ID."
+    val secondAnchor = "Exception reading GServices key."
+    val candidates = methodsUsing(setOf(firstAnchor))[firstAnchor].orEmpty().flatMap { found ->
+        val method = mutable(found)
+        val instructions = method.implementation?.instructions?.toList().orEmpty()
+        val first = instructions.indexOfFirst { it.stringOrNull() == firstAnchor }
+        val second = instructions.indexOfFirst { it.stringOrNull() == secondAnchor }
+        if (first < 0 || second <= first) return@flatMap emptyList()
+        (0 until first).mapNotNull { index ->
+            val call = instructions[index]
+            val ref = (call as? ReferenceInstruction)?.reference as? MethodReference
+            val result = instructions.getOrNull(index + 1)
+            if (call.opcode == Opcode.INVOKE_VIRTUAL &&
+                ref?.definingClass == "Landroid/content/Context;" &&
+                ref.name == "getPackageName" && ref.parameterTypes.isEmpty() &&
+                ref.returnType == "Ljava/lang/String;" &&
+                result?.opcode == Opcode.MOVE_RESULT_OBJECT && result is OneRegisterInstruction
+            ) Triple(method, index + 1, result.registerA) else null
+        }
+    }
+    val (method, index, register) = candidates.singleOrNull()
+        ?: throw PatchException("EXP-02: expected one GNP target package read, found ${candidates.size}; no APK should be installed")
+    method.replaceInstruction(index, "const-string/jumbo v$register, \"$STOCK_PACKAGE\"")
+    println("EXP-02: GNP target routing compatibility applied")
 }
