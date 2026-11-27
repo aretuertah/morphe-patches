@@ -287,7 +287,7 @@ private const val COMPONENT_FACTORY = "Landroidx/core/app/CoreComponentFactory;"
 @Suppress("unused")
 val gmailMicrogSupportPatch: BytecodePatch = bytecodePatch(
     name = "Add microG-RE support",
-    description = "Gmail Frankenstein EXP-02: experimental GNP target routing on top of EXP-01. Not for root installs.",
+    description = "Gmail Frankenstein EXP-02D: diagnostic only; deliberately stops without generating an APK. Not for root installs.",
     default = false,
 ) {
     compatibleWith(COMPATIBILITY_GMAIL)
@@ -418,42 +418,51 @@ val gmailMicrogSupportPatch: BytecodePatch = bytecodePatch(
         val missing = PUSH_ACTIONS_USED - pushActions
         if (missing.isNotEmpty()) throw PatchException("Gmail's FCM client no longer uses $missing; new-mail push not routed to microG-RE")
 
-        // Run after global clone-name rewriting so this logical GNP target stays stable.
-        alignGnpTargetExp02()
+        // Diagnostic only: report method structure and intentionally stop.
+        reportGnpStructureExp02D()
     }
 }
 
-/**
- * EXP-02: isolate the GNP registration target from the local Android package namespace.
- * Inspired by the upstream GNP routing compatibility work (MorpheApp/morphe-patches #5145).
- * This experiment changes only the target value; no authentication headers, certificates,
- * tokens, permission checks, or account registration state are changed.
- *
- * Refuse ambiguous matches rather than patching arbitrary package-name reads.
- */
-private fun BytecodePatchContext.alignGnpTargetExp02() {
-    val firstAnchor = "Failed to get android ID."
-    val secondAnchor = "Exception reading GServices key."
-    val candidates = methodsUsing(setOf(firstAnchor))[firstAnchor].orEmpty().flatMap { found ->
-        val method = mutable(found)
-        val instructions = method.implementation?.instructions?.toList().orEmpty()
-        val first = instructions.indexOfFirst { it.stringOrNull() == firstAnchor }
-        val second = instructions.indexOfFirst { it.stringOrNull() == secondAnchor }
-        if (first < 0 || second <= first) return@flatMap emptyList()
-        (0 until first).mapNotNull { index ->
-            val call = instructions[index]
-            val ref = (call as? ReferenceInstruction)?.reference as? MethodReference
-            val result = instructions.getOrNull(index + 1)
-            if (call.opcode == Opcode.INVOKE_VIRTUAL &&
-                ref?.definingClass == "Landroid/content/Context;" &&
-                ref.name == "getPackageName" && ref.parameterTypes.isEmpty() &&
-                ref.returnType == "Ljava/lang/String;" &&
-                result?.opcode == Opcode.MOVE_RESULT_OBJECT && result is OneRegisterInstruction
-            ) Triple(method, index + 1, result.registerA) else null
+/** EXP-02D: static diagnostic only. Never installs an APK or prints runtime account data. */
+private fun BytecodePatchContext.reportGnpStructureExp02D() {
+    val anchors = listOf(
+        "Failed to get android ID.",
+        "Exception reading GServices key.",
+        "RTID not found for the provided account. Make sure the account is registered.",
+        "One of Account Name, Zwieback or API Key must be set.",
+        "One of Account representation or API Key must be set."
+    )
+    val counts = IntArray(anchors.size)
+    val report = mutableListOf<String>()
+    classDefForEach { clazz ->
+        val methods = clazz.methods.toList()
+        val hits = methods.mapNotNull { method ->
+            val code = method.implementation?.instructions?.toList() ?: return@mapNotNull null
+            val matches = code.mapIndexedNotNull { i, insn ->
+                val a = anchors.indexOf(insn.stringOrNull())
+                if (a < 0) null else {
+                    counts[a]++
+                    "A" + a + "@" + i
+                }
+            }
+            if (matches.isEmpty()) null else method.name + ": " + matches.joinToString(",")
+        }
+        if (hits.isNotEmpty() && report.size < 18) {
+            val reads = mutableListOf<String>()
+            for (method in methods) {
+                val code = method.implementation?.instructions?.toList() ?: continue
+                code.forEachIndexed { i, insn ->
+                    val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference
+                    if (ref?.name == "getPackageName" && ref.parameterTypes.isEmpty() &&
+                        ref.returnType == "Ljava/lang/String;" && reads.size < 12) {
+                        reads += method.name + "@" + i + ":" + ref.definingClass + ":" + insn.opcode
+                    }
+                }
+            }
+            report += clazz.type + " anchors=" + hits.joinToString(";") +
+                " packageReads=" + reads.joinToString(";").ifEmpty { "none" }
         }
     }
-    val (method, index, register) = candidates.singleOrNull()
-        ?: throw PatchException("EXP-02: expected one GNP target package read, found ${candidates.size}; no APK should be installed")
-    method.replaceInstruction(index, "const-string/jumbo v$register, \"$STOCK_PACKAGE\"")
-    println("EXP-02: GNP target routing compatibility applied")
+    throw PatchException("EXP-02D DIAGNOSTIC (intentional stop)\nAnchor counts A0..A4: " +
+        counts.joinToString(",") + "\n" + report.joinToString("\n"))
 }
