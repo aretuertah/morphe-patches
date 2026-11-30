@@ -18,6 +18,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction35c
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 
 private const val GMAIL_RELEASE = "2026.11.02.1012472355.Release"
+private const val GMAIL_VERSION_CODE = "66160055"
 
 @Suppress("unused")
 val gmailPushRegistrationVpnPatch: BytecodePatch = bytecodePatch(
@@ -45,8 +46,8 @@ val gmailPushRegistrationVpnPatch: BytecodePatch = bytecodePatch(
  * original NetworkRequest, including its default NOT_VPN predicate.
  */
 private fun BytecodePatchContext.allowVpnForGnpRegistration() {
-    if (packageMetadata.versionName != GMAIL_RELEASE) {
-        throw PatchException("This patch requires Gmail $GMAIL_RELEASE")
+    if (packageMetadata.versionName != GMAIL_RELEASE || packageMetadata.versionCode != GMAIL_VERSION_CODE) {
+        throw PatchException("This patch requires Gmail $GMAIL_RELEASE (version code $GMAIL_VERSION_CODE)")
     }
     val registration = mutableClassDefBy("Lawqz;")
     val keyField = "Lawqz;->p:Ljava/lang/String;"
