@@ -106,7 +106,8 @@ def main():
         jvm = work / "jvm"
         jvm.mkdir()
         subprocess.run(kotlin + [
-            "-no-stdlib", "-no-reflect", "-jvm-target", "11", "-module-name", "gmail_push_vpn",
+            "-no-stdlib", "-no-reflect", "-language-version", "2.2", "-jvm-target", "11",
+            "-module-name", "gmail_push_vpn",
             "-classpath", os.pathsep.join(classpath), str(SOURCE), "-d", str(jvm),
         ], check=True)
         classes = {path.relative_to(jvm).as_posix(): path.read_bytes()
